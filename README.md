@@ -54,7 +54,7 @@ Terraform then connects over SSH, waits for cloud-init to finish, and copies eac
 ## Quick start
 
 ```bash
-git clone https://github.com/<you>/azure-vpn-terraform.git
+git clone https://github.com/Jas0n0ss/azure-vpn-terraform.git
 cd azure-vpn-terraform
 
 az login                      # choose the subscription to deploy into
