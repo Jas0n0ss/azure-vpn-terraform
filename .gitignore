@@ -1,0 +1,29 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfstate.d/
+crash.log
+crash.*.log
+*.tfplan
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Local settings (copy from terraform.tfvars.example)
+terraform.tfvars
+
+# Generated VLESS share links (contain credentials)
+output/
+
+# Local floci emulator test data
+.floci/
+
+# Old scripts kept locally only
+legacy/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,81 @@
+#!/bin/bash
+# Runs once via cloud-init: installs Xray-core (official XTLS/Xray-install) and configures VLESS + REALITY + Vision
+set -euxo pipefail
+exec > >(tee -a /var/log/xray-bootstrap.log) 2>&1
+export DEBIAN_FRONTEND=noninteractive
+
+%{ if enable_bbr ~}
+# ---------- Enable BBR ----------
+cat >/etc/sysctl.d/99-bbr.conf <<'EOF'
+net.core.default_qdisc=fq
+net.ipv4.tcp_congestion_control=bbr
+EOF
+sysctl --system
+%{ endif ~}
+
+apt-get update -y
+apt-get install -y curl unzip ca-certificates
+
+# ---------- Install Xray-core (official script, with retries) ----------
+for i in 1 2 3 4 5; do
+  if bash -c "$(curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh)" @ install${prerelease ? " --beta" : ""}; then
+    break
+  fi
+  sleep 15
+done
+XRAY=/usr/local/bin/xray
+test -x "$XRAY"
+
+# ---------- Generate the REALITY x25519 key pair ----------
+# Works with old and new output: line 1 = private key, line 2 = public key ("Public key" or "Password")
+KEYS=$("$XRAY" x25519)
+PRIV=$(echo "$KEYS" | awk 'NR==1{print $NF}')
+PUB=$(echo "$KEYS" | awk 'NR==2{print $NF}')
+test -n "$PRIV" && test -n "$PUB"
+
+cat >/usr/local/etc/xray/config.json <<EOF
+{
+  "log": { "loglevel": "${log_level}" },
+  "inbounds": [
+    {
+      "listen": "0.0.0.0",
+      "port": ${port},
+      "protocol": "vless",
+      "settings": {
+        "clients": [ { "id": "${uuid}", "flow": "xtls-rprx-vision", "email": "${name}" } ],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {
+          "dest": "${sni}:443",
+          "serverNames": [ "${sni}" ],
+          "privateKey": "$PRIV",
+          "shortIds": [ "${short_id}" ]
+        }
+      },
+      "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"], "routeOnly": true }
+    }
+  ],
+  "outbounds": [
+    { "protocol": "freedom", "tag": "direct" },
+    { "protocol": "blackhole", "tag": "block" }
+  ],
+  "routing": {
+    "rules": [ { "type": "field", "ip": ["geoip:private"], "outboundTag": "block" } ]
+  }
+}
+EOF
+
+"$XRAY" run -test -config /usr/local/etc/xray/config.json
+systemctl enable xray
+systemctl restart xray
+systemctl is-active xray
+
+# ---------- Write the share link ----------
+mkdir -p /etc/xray-share
+chmod 700 /etc/xray-share
+echo "vless://${uuid}@${public_ip}:${port}?encryption=none&flow=xtls-rprx-vision&security=reality&sni=${sni}&fp=${fingerprint}&pbk=$PUB&sid=${short_id}&type=tcp&headerType=none#${name}" > /etc/xray-share/link.txt
+chmod 600 /etc/xray-share/link.txt
+echo "Xray bootstrap done."
